@@ -48,6 +48,7 @@ import type { OAuthTokenCustody, OAuthCredentialRepository } from "../ports/oaut
 import type { ServiceAccountRepository } from "../ports/service-accounts.ts";
 import type { PlatformReadView } from "../ports/platform-read-view.ts";
 import type { PlatformUnitOfWork } from "../ports/platform-unit-of-work.ts";
+import type { ObserverInvocationRepository } from "./observer-invocation.ts";
 import type { PresetReadRepository, PresetRepository } from "../ports/presets.ts";
 import {
   PLUGIN_ARCHIVE_CONFLICT,
@@ -4645,6 +4646,14 @@ function repositories(
   const provisioningAbsent = async (): Promise<undefined> => undefined;
   const provisioningPendingAbsent = async (): Promise<boolean> => false;
 
+  const observerUnavailable = async (): Promise<never> => {
+    throw new DependencyUnavailableError(
+      "Observer invocations require durable PostgreSQL state for checkpoints.",
+    );
+  };
+  const observerAbsent = async (): Promise<undefined> => undefined;
+  const observerHistoryAbsent = async (): Promise<readonly never[]> => Object.freeze([]);
+
   return {
     installations,
     namespaces,
@@ -4683,6 +4692,16 @@ function repositories(
       retryByWorkId: provisioningUnavailable,
       releaseConfiguration: async () => false,
     },
+    observer: {
+      findByWorkId: observerAbsent,
+      findWithWork: observerAbsent,
+      findByRequest: observerAbsent,
+      listRevisionInvocations: observerHistoryAbsent,
+      create: observerUnavailable,
+      checkpoint: observerUnavailable,
+      recordFailure: observerUnavailable,
+      cancel: observerUnavailable,
+    } satisfies ObserverInvocationRepository,
     audit: {
       async append(event) {
         if (event.installationId !== snapshot.installation?.id) {

@@ -9,6 +9,7 @@ import type { CredentialSourceReadRepository } from "./credential-sources.ts";
 import type { InstallationReadRepository } from "./installations.ts";
 import type { NamespaceReadRepository } from "./namespaces.ts";
 import type { PlatformOperationReadRepository } from "./platform-operations.ts";
+import type { ObserverInvocationReadRepository } from "../state/observer-invocation.ts";
 import type { PluginReleaseReadRepository } from "./plugin-releases.ts";
 import type { PresetReadRepository } from "./presets.ts";
 import type { RepositorySessionReadRepository } from "./repository-sessions.ts";
@@ -38,6 +39,7 @@ export interface PlatformReadView {
   readonly iamPolicy: IAMPolicyReadRepository;
   readonly repositorySessions: RepositorySessionReadRepository;
   readonly provisioning: AgentProvisioningReadRepository;
+  readonly observer: ObserverInvocationReadRepository;
   readonly operations: PlatformOperationReadRepository;
 }
 
@@ -136,6 +138,7 @@ export const platformReadMethods = deepFreeze({
     "findByConfiguration",
     "findByRequest",
   ],
+  observer: ["findByWorkId", "findWithWork", "findByRequest", "listRevisionInvocations"],
 } as const satisfies {
   [Name in keyof PlatformReadView]: readonly (keyof PlatformReadView[Name])[];
 });
@@ -180,5 +183,6 @@ export function createPlatformReadView(
     iamPolicy: bind(repositories.iamPolicy, methods.iamPolicy),
     repositorySessions: bind(repositories.repositorySessions, methods.repositorySessions),
     provisioning: bind(repositories.provisioning, methods.provisioning),
+    observer: bind(repositories.observer, methods.observer),
   });
 }

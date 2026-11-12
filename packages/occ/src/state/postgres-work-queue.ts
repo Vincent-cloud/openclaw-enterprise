@@ -148,7 +148,7 @@ function isPoolLike(client: PostgresQueryClient): client is PostgresPoolLike {
 }
 
 interface WorkRow {
-  readonly work_kind: ControllerWorkKind | null;
+  readonly work_kind: unknown;
   readonly idempotency_key: string;
   readonly namespace_id: string;
   readonly agent_id: string | null;
@@ -668,10 +668,20 @@ function asRow(value: unknown): WorkRow {
   return value as WorkRow;
 }
 
+function controllerWorkKind(value: unknown): ControllerWorkKind {
+  if (value === null) {
+    return "lifecycle";
+  }
+  if (value === "lifecycle" || value === "provisioning" || value === "observer") {
+    return value;
+  }
+  throw new ScopeViolationError("PostgreSQL returned an unsupported controller work kind.");
+}
+
 export function asWork(value: unknown): ControllerWork {
   const row = asRow(value);
   return Object.freeze({
-    kind: row.work_kind ?? "lifecycle",
+    kind: controllerWorkKind(row.work_kind),
     idempotencyKey: row.idempotency_key,
     namespaceId: row.namespace_id,
     ...(row.agent_id === null ? {} : { agentId: row.agent_id }),
@@ -851,7 +861,7 @@ export class PostgresWorkQueue {
     }
     const idempotencyKey = nonempty(input.idempotencyKey, "Controller work idempotency key");
     const kind = input.kind ?? "lifecycle";
-    if (kind !== "lifecycle" && kind !== "provisioning") {
+    if (kind !== "lifecycle" && kind !== "provisioning" && kind !== "observer") {
       throw new ScopeViolationError("Controller work requires a supported kind.");
     }
     if (idempotencyKey.length > 512) {
@@ -902,6 +912,14 @@ export class PostgresWorkQueue {
       (agentId !== null || revisionId !== null || namespaceTarget !== null || agentTarget !== null)
     ) {
       throw new ScopeViolationError("Provisioning work requires one exact Namespace target.");
+    }
+    if (
+      kind === "observer" &&
+      (agentId === null || revisionId === null || namespaceTarget !== null || agentTarget !== null)
+    ) {
+      throw new ScopeViolationError(
+        "Observer work requires one exact Agent revision with no lifecycle target.",
+      );
     }
     const availableAt = input.availableAt === undefined ? null : asDate(input.availableAt);
 
@@ -1572,9 +1590,14 @@ export class PostgresWorkQueue {
     }
   }
 
-  async retry(claim: WorkClaim, failure: RetryableFailure): Promise<void> {
+  async retry(
+    claim: WorkClaim,
+    failure: RetryableFailure,
+    options: { readonly observerSettlement?: true } = {},
+  ): Promise<ControllerWork> {
     validateClaim(claim);
     const failureCode = safeFailureCode(failure.code);
+    const observerSettlement = options.observerSettlement === true;
     const jitter = this.nextRandom();
     const exhausted = `(attempt_count >= $5::integer AND NOT ${repositoryCleanupSql("work")})`;
     const retried = await this.client.query(
@@ -1605,9 +1628,10 @@ export class PostgresWorkQueue {
            AND state = 'claimed'
            AND claim_token = $2::uuid
            AND lease_expires_at > clock_timestamp()
-         RETURNING *, ${provisioningAuditAgentSql("work")}
-       ), ${transferRepositoryCleanupSql("false", "false")} ${SETTLE_PROVISIONING_FAILURE_SQL}
-       ${recordProgressCteSql()} SELECT transitioned.*, ${cleanupSuccessorsSql} AS cleanup_successors FROM transitioned`,
+    AND (NOT $9::boolean OR work_kind = 'observer')
+    RETURNING *, ${provisioningAuditAgentSql("work")}
+    ), ${transferRepositoryCleanupSql("$9::boolean", "false")} ${SETTLE_PROVISIONING_FAILURE_SQL}
+    ${recordProgressCteSql()} SELECT transitioned.*, ${cleanupSuccessorsSql} AS cleanup_successors FROM transitioned`,
       [
         claim.idempotencyKey,
         claim.claimToken,
@@ -1617,13 +1641,16 @@ export class PostgresWorkQueue {
         MAX_BACKOFF_MS,
         INITIAL_BACKOFF_MS,
         jitter,
+        observerSettlement,
       ],
     );
-    if (retried.rows.length === 0) {
+    const work = retried.rows[0];
+    if (work === undefined) {
       throw new WorkClaimLostError();
     }
     this.observe(retried.rows[0], "reconcile", failureCode, "failure");
     this.observeSuccessors(retried.rows[0]);
+    return asWork(work);
   }
 
   async fail(
@@ -1633,6 +1660,7 @@ export class PostgresWorkQueue {
       readonly continuingRevision?: true;
       readonly candidateNotStarted?: true;
       readonly candidateStopped?: true;
+      readonly observerSettlement?: true;
     } = {},
   ): Promise<void> {
     validateClaim(claim);
@@ -1643,6 +1671,12 @@ export class PostgresWorkQueue {
       options.candidateStopped === true &&
       (await this.findWorkAttempt(claim.idempotencyKey, "LEASE_EXPIRED")) === undefined;
     const continuingRevision = options.continuingRevision === true;
+    const observerSettlement = options.observerSettlement === true;
+    if (continuingRevision && observerSettlement) {
+      throw new ScopeViolationError(
+        "Observer settlement cannot continue an active revision after failure.",
+      );
+    }
     const maintenanceKey = MAINTENANCE_KEY.exec(claim.idempotencyKey);
     if (
       continuingRevision &&
@@ -1671,6 +1705,7 @@ export class PostgresWorkQueue {
        ), eligible AS (
          SELECT source.* FROM source
          WHERE NOT ${repositoryCleanupSql("source")}
+           AND (NOT $9::boolean OR source.work_kind = 'observer')
            AND (NOT $7::boolean OR EXISTS (
              SELECT 1 FROM continuing_agent AS agent
              JOIN occ.agent_revisions AS revision
@@ -1702,9 +1737,9 @@ export class PostgresWorkQueue {
          FROM eligible
          WHERE work.idempotency_key = eligible.idempotency_key
            AND work.lease_expires_at > clock_timestamp()
-         RETURNING work.*, ${provisioningAuditAgentSql("work")}
-       ), ${transferRepositoryCleanupSql("$7::boolean", "source.reason_code = 'REPOSITORY_CREDENTIAL_DEADLINE_EXCEEDED'")} ${SETTLE_PROVISIONING_FAILURE_SQL}
-       ${recordProgressCteSql({ details: "$8::jsonb" })}
+    RETURNING work.*, ${provisioningAuditAgentSql("work")}
+    ), ${transferRepositoryCleanupSql("($7::boolean OR $9::boolean)", "source.reason_code = 'REPOSITORY_CREDENTIAL_DEADLINE_EXCEEDED'")} ${SETTLE_PROVISIONING_FAILURE_SQL}
+    ${recordProgressCteSql({ details: "$8::jsonb" })}
        SELECT EXISTS (SELECT 1 FROM source) AS claim_current,
          EXISTS (SELECT 1 FROM transitioned) AS failed, (SELECT row_to_json(transitioned) FROM transitioned) AS work,
          ${cleanupSuccessorsSql} AS cleanup_successors`,
@@ -1720,6 +1755,7 @@ export class PostgresWorkQueue {
           candidateNotStarted: options.candidateNotStarted,
           ...(candidateStopped ? { candidateStopped: true } : {}),
         }),
+        observerSettlement,
       ],
     );
     const result = failed.rows[0] as

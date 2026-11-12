@@ -1,5 +1,6 @@
 import type { EgressSendReceiptRepository } from "../egress-send-receipts.ts";
 import type { AgentProvisioningRepository } from "./agent-provisioning.ts";
+import type { ObserverInvocationRepository } from "../state/observer-invocation.ts";
 import type {
   AgentRepository,
   AgentRevisionRepository,
@@ -54,6 +55,7 @@ export interface PlatformUnitOfWork extends PlatformReadView {
   readonly iamPolicy: IAMPolicyRepository;
   readonly repositorySessions: RepositorySessionRepository;
   readonly provisioning: AgentProvisioningRepository;
+  readonly observer: ObserverInvocationRepository;
   readonly audit: PlatformAuditRepository;
   readonly operations: PlatformOperationRepository;
 }
@@ -264,6 +266,16 @@ export function bindPlatformUnitOfWork(
       "settleAbandonedEffect",
       "retryByWorkId",
       "releaseConfiguration",
+    ]),
+    observer: bindRepository(repositories.observer, lifetime, [
+      "findByWorkId",
+      "findWithWork",
+      "findByRequest",
+      "listRevisionInvocations",
+      "create",
+      "checkpoint",
+      "recordFailure",
+      "cancel",
     ]),
     audit: bindRepository(repositories.audit, lifetime, ["append", "list"]),
     operations: bindRepository(repositories.operations, lifetime, [
