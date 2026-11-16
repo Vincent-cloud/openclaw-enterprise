@@ -1983,7 +1983,7 @@ test(
       [randomUUID(), randomUUID(), owner.servicePrincipalId, randomUUID()],
     );
 
-    await fixture.requestDeletion(owner);
+    const deletion = await fixture.requestDeletion(owner);
     await waitFor(`Agent ${owner.id} to be removed`, async () => {
       const deleted = await fixture.currentAgent(owner);
       return deleted === undefined ? true : undefined;
@@ -2042,9 +2042,50 @@ test(
     assert.deepEqual(leftovers.rows, [
       { revisions: 0, identities: 0, bindings: 0, restrictions: 0, api_keys: 0, work: 0 },
     ]);
-    assert.deepEqual(await deletionAudit(fixture, owner), [
-      { outcome: "success", reason_code: "AGENT_DELETED", attempt_count: 2 },
-    ]);
+    const audit = await fixture.observerPool.query<{
+      outcome: string;
+      reason_code: string;
+      attempt_count: number;
+      work_id: string;
+      attempt_id: string;
+      claim_id: string | null;
+    }>(
+      `SELECT result.outcome, result.details->>\x27reasonCode\x27 AS reason_code,
+    (result.details->>\x27attemptCount\x27)::integer AS attempt_count,
+    result.details->>\x27workId\x27 AS work_id,
+    result.details->>\x27attemptId\x27 AS attempt_id,
+    claim.id AS claim_id
+    FROM occ.audit_events AS result
+    LEFT JOIN occ.audit_events AS claim
+    ON claim.id = result.details->>\x27attemptId\x27
+    AND claim.namespace_id = result.namespace_id
+    AND claim.resource_kind = result.resource_kind
+    AND claim.resource_id = result.resource_id
+    AND claim.details->>\x27workId\x27 = result.details->>\x27workId\x27
+    AND claim.action = \x27openclaw.controller_work.claimed\x27
+    WHERE result.namespace_id = $1
+    AND result.action = \x27agent.deletion.completed\x27
+    AND result.resource_id = $2`,
+      [fixture.namespace.id, owner.id],
+    );
+    assert.equal(audit.rowCount, 1);
+    const deletionResult = required(audit.rows[0]);
+    assert.deepEqual(
+      {
+        outcome: deletionResult.outcome,
+        reason_code: deletionResult.reason_code,
+        attempt_count: deletionResult.attempt_count,
+        work_id: deletionResult.work_id,
+      },
+      {
+        outcome: "success",
+        reason_code: "AGENT_DELETED",
+        attempt_count: 2,
+        work_id: deletion.idempotencyKey,
+      },
+    );
+    assert.match(deletionResult.attempt_id, /^aud_[0-9a-f-]{36}$/);
+    assert.equal(deletionResult.claim_id, deletionResult.attempt_id);
   },
 );
 
