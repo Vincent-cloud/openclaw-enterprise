@@ -1594,6 +1594,7 @@ export class ControllerWorker {
     this.credentialDeliveryRegistration = drivers?.credentialDeliveryRegistration;
     const stagedRetirementProxy = this.credentialDeploymentProxy;
     this.queueOptions = {
+      workKind: "controller",
       leaseDurationMs: this.leaseDurationMs,
       maxAttempts: this.maxAttempts,
       controlPlaneAuditEnabled: options.controlPlaneAuditEnabled ?? this.mode === "development",
