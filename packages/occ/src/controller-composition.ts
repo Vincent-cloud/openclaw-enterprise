@@ -150,6 +150,7 @@ import type { PlatformUnitOfWork } from "./ports/platform-unit-of-work.ts";
 import type { CredentialDeliveryPolicy } from "./agent-credential-delivery.ts";
 import { createProvisioningRequests } from "./agent-provisioning-requests.ts";
 import { createProvisioningWorker } from "./agent-provisioning-worker.ts";
+import { createObserverWorker } from "./observer-worker.ts";
 import { createConfigurationOperations } from "./configuration-operations.ts";
 import { createServiceAccountOperations } from "./service-account-operations.ts";
 
@@ -998,6 +999,7 @@ export function createControllerComposition(
     deploy: (principalId, input, resolveHarness) =>
       publicController.deployAgent(principalId, input, resolveHarness),
   });
+  const observerWorker = createObserverWorker({ transactions });
   const deploymentRequests = createAgentDeploymentOperations(admittedInstallation.id, {
     credentialPolicy: options,
     transactions,
@@ -1123,6 +1125,7 @@ export function createControllerComposition(
     presets,
     provisioningRequests,
     provisioningWorker,
+    observerWorker,
     agentAuditReader,
     repositoryPolicy,
     runtimeCredentials,

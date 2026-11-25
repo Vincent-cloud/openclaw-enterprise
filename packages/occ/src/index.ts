@@ -483,6 +483,7 @@ export type {
   AgentProvisioningWorkerOptions,
   AgentProvisioningWorkerOutcome,
 } from "./agent-provisioning-worker.ts";
+export type { ObserverWorkerOptions, ObserverWorkerOutcome } from "./observer-worker.ts";
 export { createPostgresAuthBinding } from "./auth-persistence/postgres-auth-binding.ts";
 export type {
   CoreSchemaRootV1,

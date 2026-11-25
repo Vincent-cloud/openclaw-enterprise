@@ -181,6 +181,7 @@ import {
   type AgentProvisioningWorkerOptions,
   type AgentProvisioningWorkerOutcome,
 } from "./agent-provisioning-worker.ts";
+import { type ObserverWorkerOptions, type ObserverWorkerOutcome } from "./observer-worker.ts";
 import {
   type CreateConfigurationInput,
   type UpdateConfigurationInput,
@@ -796,6 +797,13 @@ export class OpenClawController {
       resolveHarness,
       options,
     );
+  }
+
+  async processObserverInvocation(
+    claim: ClaimedWork,
+    options: ObserverWorkerOptions,
+  ): Promise<Readonly<ObserverWorkerOutcome>> {
+    return this.composition.observerWorker.processObserverInvocation(claim, options);
   }
 
   async diagnoseAgentDeployment(
