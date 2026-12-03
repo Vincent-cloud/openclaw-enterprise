@@ -1161,6 +1161,14 @@
       "tag": "0147_observer_invocation_retry_resume",
       "breakpoints": true,
       "sha256": "3e5c5c45e0612f34674b4d77d068eba51b961f3afc0fd42c226ee5cc6b2c31bc"
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1787000000148,
+      "tag": "0148_observer_net_raw_security_profile",
+      "breakpoints": true,
+      "sha256": "d26cceabc0713495e7ea3ca1eb5a6b68cb3712bb9b1b6650e5b711314203d787"
     }
   ],
   "initialSchemaStates": {
