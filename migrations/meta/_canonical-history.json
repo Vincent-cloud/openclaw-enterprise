@@ -1169,6 +1169,30 @@
       "tag": "0148_observer_net_raw_security_profile",
       "breakpoints": true,
       "sha256": "d26cceabc0713495e7ea3ca1eb5a6b68cb3712bb9b1b6650e5b711314203d787"
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1787000000149,
+      "tag": "0149_observer-capture-evidence",
+      "breakpoints": true,
+      "sha256": "7af755a2a5379183f2a9d9669e5e33d8197802d4ca28490c9645d4098e4dc803"
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1787000000150,
+      "tag": "0150_observer-pre-effect-failure",
+      "breakpoints": true,
+      "sha256": "be1f8517afcb417b6f1e311d463a415c7b446e7e33f2ad09cc89e56e6fac4924"
+    },
+    {
+      "idx": 151,
+      "version": "7",
+      "when": 1787000000151,
+      "tag": "0151_observer-observation-exhaustion",
+      "breakpoints": true,
+      "sha256": "1e6e5ceb6ac3981ce14b4c6f7921d9734829be713d99219fa848208838bcd1e1"
     }
   ],
   "initialSchemaStates": {

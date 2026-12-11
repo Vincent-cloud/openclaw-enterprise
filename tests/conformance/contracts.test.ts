@@ -46,6 +46,7 @@ import { intersectCredentialRequests } from "../../packages/contracts/src/deploy
 import { registerDeploymentPolicyCases } from "./contracts-deployment-policy-cases.ts";
 import { registerConfigurationCases } from "./contracts-configuration-cases.ts";
 import { registerRuntimeDiagnosticCases } from "./contracts-runtime-diagnostic-cases.ts";
+import { registerObserverExecutionContractCases } from "./contracts-observer-execution-cases.ts";
 
 test("revision decoding rejects retargeted or expanded imported release pins", () => {
   const digest = "a".repeat(64);
@@ -1028,6 +1029,7 @@ test("only a codex_pat Harness binding names a ServiceAccount source, and only e
   }
 });
 
+registerObserverExecutionContractCases();
 registerRuntimeDiagnosticCases();
 registerConfigurationCases();
 registerDeploymentPolicyCases();

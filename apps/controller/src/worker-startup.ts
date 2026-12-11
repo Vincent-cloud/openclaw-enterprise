@@ -29,6 +29,7 @@ import {
 } from "./logging.ts";
 import { createControllerWorker, workerDatabasePoolOptions } from "./worker.ts";
 import { loadAuditOtlpCollector } from "./worker/audit-otlp-collector.ts";
+import { createObserverWorker } from "./worker/observer.ts";
 import { closeWorkerComposition } from "./worker/shutdown.ts";
 import { workerEnvironmentSettings } from "./worker/timer-settings.ts";
 import { createOccMetrics } from "./metrics/index.ts";
@@ -119,6 +120,7 @@ function workerStartupFailureCode(error: unknown): string {
 
 export async function startWorker(environment: WorkerEnvironment): Promise<void> {
   let worker: ReturnType<typeof createControllerWorker> | undefined;
+  let observerWorker: Awaited<ReturnType<typeof createObserverWorker>> | undefined;
   let pool: Awaited<ReturnType<typeof createPostgresPool>> | undefined;
   let auditPool: Awaited<ReturnType<typeof createPostgresPool>> | undefined;
   let cleanupReadinessPath: string | undefined;
@@ -285,6 +287,11 @@ export async function startWorker(environment: WorkerEnvironment): Promise<void>
       metrics = createOccMetrics("worker", () => snapshot.collect());
       metricsListener = await startMetricsListener(metrics, metricsSettings);
     }
+    const selectedComputeDriver = drivers?.computeDriver ?? computeDriver;
+    if (typeof selectedComputeDriver?.createObserverExecutor === "function") {
+      observerWorker = await createObserverWorker({ pool, compute: selectedComputeDriver });
+    }
+
     const runningWorker = createControllerWorker({
       ...(metrics === undefined ? {} : { metrics }),
       ...(auditOtlp === undefined ? {} : { auditOtlp }),
@@ -317,6 +324,7 @@ export async function startWorker(environment: WorkerEnvironment): Promise<void>
     });
     worker = runningWorker;
     await runningWorker.start();
+    await observerWorker?.start();
 
     let closing = false;
     async function shutdown() {
@@ -334,6 +342,7 @@ export async function startWorker(environment: WorkerEnvironment): Promise<void>
             await closeMetrics();
           },
           worker: runningWorker,
+          ...(observerWorker === undefined ? {} : { observerWorker }),
         });
         process.exitCode = 0;
       } catch {
@@ -351,6 +360,8 @@ export async function startWorker(environment: WorkerEnvironment): Promise<void>
       await unlink(cleanupReadinessPath).catch(() => {});
     }
     if (worker !== undefined) {
+      // Stop the observer lane before the controller worker closes their shared dependencies.
+      await observerWorker?.stopLoop().catch(() => {});
       // The Worker owns Driver cleanup after construction.
       await worker.stop().catch(() => {});
     } else {

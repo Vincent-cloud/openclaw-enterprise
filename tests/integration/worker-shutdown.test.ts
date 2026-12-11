@@ -169,12 +169,14 @@ for (const failing of [
         },
         closeMetrics: step("metrics"),
         worker: { stopLoop: step("loop"), stop: step("worker") },
+        observerWorker: { stopLoop: step("observer") },
       }),
       (error) => error === failures.get(failing.first),
     );
 
-    // The loop stops first and the worker's database pool closes last, with no step skipped.
-    assert.deepEqual(events, ["loop", "prepared", "receipt", "metrics", "worker"]);
+    // Both claiming loops stop first; the worker's database pool closes last, with no step skipped.
+    assert.deepEqual(events.slice(0, 2).sort(), ["loop", "observer"]);
+    assert.deepEqual(events.slice(2), ["prepared", "receipt", "metrics", "worker"]);
     await assert.rejects(lstat(readinessPath), { code: "ENOENT" });
     // The listener is gone and its socket removed: nothing keeps the process alive.
     assert.equal(await reach(receiptPath), "ENOENT");

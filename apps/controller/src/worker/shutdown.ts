@@ -14,6 +14,7 @@ export interface WorkerComposition {
   readonly receiptServer?: Closable;
   readonly closeMetrics: () => Promise<void>;
   readonly worker: { stopLoop(): Promise<void>; stop(): Promise<void> };
+  readonly observerWorker?: { stopLoop(): Promise<void> };
 }
 
 /**
@@ -26,7 +27,16 @@ export interface WorkerComposition {
 export function closeWorkerComposition(composition: WorkerComposition): Promise<void> {
   const { readinessPath } = composition;
   return closeResources(
-    { close: () => composition.worker.stopLoop() },
+    {
+      close: async () => {
+        await Promise.all([
+          composition.worker.stopLoop(),
+          ...(composition.observerWorker === undefined
+            ? []
+            : [composition.observerWorker.stopLoop()]),
+        ]);
+      },
+    },
     readinessPath === undefined
       ? undefined
       : { close: () => unlink(readinessPath).catch(() => {}) },

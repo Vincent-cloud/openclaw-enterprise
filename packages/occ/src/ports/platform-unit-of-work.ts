@@ -269,6 +269,7 @@ export function bindPlatformUnitOfWork(
     ]),
     observer: bindRepository(repositories.observer, lifetime, [
       "findByWorkId",
+      "findCaptureEvidence",
       "findWithWork",
       "findByRequest",
       "listRevisionInvocations",

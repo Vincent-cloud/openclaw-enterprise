@@ -310,6 +310,9 @@ function catalogAtMigrationCount(count, completedCount) {
   if (count === 143 && completedCount > 143) {
     return "preObserverInvocationWork";
   }
+  if (count === 89 && completedCount > 89) {
+    return "preObserverPreEffectFailure";
+  }
   if (count === completedCount) {
     return "completed";
   }

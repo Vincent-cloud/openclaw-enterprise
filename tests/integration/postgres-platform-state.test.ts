@@ -26,7 +26,10 @@ import {
   completeProvisioning,
   replayProvisioning,
 } from "./postgres-state-provisioning-cases.ts";
-import { acceptCanonicalObserverTimestamp } from "./postgres-state-observer-cases.ts";
+import {
+  acceptCanonicalObserverTimestamp,
+  settleExhaustedObserverRetry,
+} from "./postgres-state-observer-cases.ts";
 import { drainApiOnSigterm, recheckNamespaceRestriction } from "./postgres-state-worker-cases.ts";
 
 // These cases share the prepared file database. The startup refusal precedes bootstrap.
@@ -59,6 +62,11 @@ test(
   "PostgreSQL observer checkpoints accept canonical timestamps and reject noncanonical evidence",
   requiresPostgres,
   acceptCanonicalObserverTimestamp,
+);
+test(
+  "PostgreSQL observer retry exhaustion settles the invocation atomically",
+  requiresPostgres,
+  settleExhaustedObserverRetry,
 );
 test(
   "PostgreSQL platform state satisfies memory adapter ownership, immutability, and atomicity",

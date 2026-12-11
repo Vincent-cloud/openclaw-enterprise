@@ -1,4 +1,8 @@
-import type { ObserverExecutionContext, ObserverExecutor } from "@openclaw-enterprise/contracts";
+import {
+  ObserverExecutorFailure,
+  type ObserverExecutionContext,
+  type ObserverExecutor,
+} from "@openclaw-enterprise/contracts";
 import { isNonEmptyString } from "@openclaw-enterprise/utils";
 
 import type { ControllerTransactions } from "./controller-transactions.ts";
@@ -8,7 +12,7 @@ import { ScopeViolationError } from "./errors.ts";
 export type ObserverWorkerOutcome =
   | { readonly outcome: "succeeded" }
   | {
-      readonly outcome: "retry" | "permanent" | "pending";
+      readonly outcome: "retry" | "permanent" | "pending" | "settled";
       readonly code: string;
       readonly reason?: string;
     };
@@ -89,15 +93,39 @@ export function createObserverWorker({ transactions }: ObserverWorkerDependencie
       options.runEffect ??
       (<T>(operation: (signal: AbortSignal) => Promise<T>) =>
         operation(new AbortController().signal));
+    const resolveObserverTarget = async () => {
+      try {
+        return Object.freeze({
+          outcome: "resolved" as const,
+          targetResolution: await runEffect((signal) =>
+            options.executor.resolveTarget(context, signal),
+          ),
+        });
+      } catch (error) {
+        if (
+          error instanceof ObserverExecutorFailure &&
+          error.phase === "target_resolution" &&
+          error.kind === "unavailable"
+        ) {
+          return Object.freeze({
+            outcome: "retry" as const,
+            code: error.code,
+          });
+        }
+        throw error;
+      }
+    };
 
     if (
       record.completedPhase === "cleanup" &&
       record.status === "running" &&
       record.progress.retryResume?.resumeFrom === "target_resolution"
     ) {
-      const targetResolution = await runEffect((signal) =>
-        options.executor.resolveTarget(context, signal),
-      );
+      const resolution = await resolveObserverTarget();
+      if (resolution.outcome === "retry") {
+        return resolution;
+      }
+      const targetResolution = resolution.targetResolution;
       await transactions.transact((state) =>
         state.observer.checkpoint(claim, {
           completedPhase: "target_resolved",
@@ -112,9 +140,11 @@ export function createObserverWorker({ transactions }: ObserverWorkerDependencie
     }
 
     if (record.completedPhase === "admitted") {
-      const targetResolution = await runEffect((signal) =>
-        options.executor.resolveTarget(context, signal),
-      );
+      const resolution = await resolveObserverTarget();
+      if (resolution.outcome === "retry") {
+        return resolution;
+      }
+      const targetResolution = resolution.targetResolution;
 
       await transactions.transact((state) =>
         state.observer.checkpoint(claim, {
@@ -172,7 +202,7 @@ export function createObserverWorker({ transactions }: ObserverWorkerDependencie
           code: "OBSERVER_CREATED",
         });
       }
-      await transactions.transact((state) =>
+      const dispatched = await transactions.transact((state) =>
         state.observer.checkpoint(claim, {
           completedPhase: "target_resolved",
           status: "running",
@@ -189,10 +219,19 @@ export function createObserverWorker({ transactions }: ObserverWorkerDependencie
           },
         }),
       );
-      return Object.freeze({
-        outcome: "pending" as const,
-        code: "OBSERVER_CREATION_DISPATCH_RECORDED",
-      });
+      const observer = await runEffect((signal) =>
+        options.executor.createObserver(context, targetResolution, signal),
+      );
+      const { retryResume, ...createdProgress } = dispatched.progress;
+      void retryResume;
+      await transactions.transact((state) =>
+        state.observer.checkpoint(claim, {
+          completedPhase: "observer_created",
+          status: "running",
+          progress: { ...createdProgress, observer },
+        }),
+      );
+      return Object.freeze({ outcome: "pending" as const, code: "OBSERVER_CREATED" });
     }
 
     if (record.completedPhase === "observer_created") {
@@ -217,6 +256,42 @@ export function createObserverWorker({ transactions }: ObserverWorkerDependencie
     }
 
     if (record.completedPhase === "ready") {
+      if (record.progress.observationExhaustion !== undefined) {
+        const targetResolution = record.progress.targetResolution;
+        const observer = record.progress.observer;
+        if (targetResolution === undefined || observer === undefined) {
+          throw new ScopeViolationError(
+            "Exhausted observer cleanup requires persisted target and observer evidence.",
+          );
+        }
+        const cleanup = await runEffect((signal) =>
+          options.executor.cleanup(context, targetResolution, observer, signal),
+        );
+        if ("reason" in cleanup) {
+          throw new ScopeViolationError(
+            "Exhausted observer cleanup requires ordinary cleanup evidence.",
+          );
+        }
+        await transactions.transact((state) =>
+          state.observer.recordFailure(
+            claim,
+            {
+              completedPhase: "cleanup",
+              status: "failed",
+              progress: { ...record.progress, cleanup },
+            },
+            {
+              disposition: "permanent",
+              code: "OBSERVER_OBSERVATION_ATTEMPTS_EXHAUSTED",
+              message: "Observer observation attempts are exhausted after verified cleanup.",
+            },
+          ),
+        );
+        return Object.freeze({
+          outcome: "settled" as const,
+          code: "OBSERVER_OBSERVATION_ATTEMPTS_EXHAUSTED",
+        });
+      }
       const targetResolution = record.progress.targetResolution;
       const observer = record.progress.observer;
       const readiness = record.progress.readiness;
@@ -225,14 +300,20 @@ export function createObserverWorker({ transactions }: ObserverWorkerDependencie
           "Observer terminal observation requires persisted target, observer, and readiness evidence.",
         );
       }
-      const terminal = await runEffect((signal) =>
+      const observation = await runEffect((signal) =>
         options.executor.observe(context, targetResolution, observer, readiness, signal),
       );
       await transactions.transact((state) =>
         state.observer.checkpoint(claim, {
           completedPhase: "terminal",
           status: "running",
-          progress: { ...record.progress, terminal },
+          progress: { ...record.progress, terminal: observation.terminal },
+          captureEvidence: {
+            contractId: context.plan.evidenceDestination.contractId,
+            destinationId: context.plan.evidenceDestination.destinationId,
+            captures: observation.captures,
+            captureBytes: observation.captureBytes,
+          },
         }),
       );
       return Object.freeze({ outcome: "pending" as const, code: "OBSERVER_TERMINAL" });

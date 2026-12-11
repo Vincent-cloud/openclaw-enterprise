@@ -138,7 +138,13 @@ export const platformReadMethods = deepFreeze({
     "findByConfiguration",
     "findByRequest",
   ],
-  observer: ["findByWorkId", "findWithWork", "findByRequest", "listRevisionInvocations"],
+  observer: [
+    "findByWorkId",
+    "findCaptureEvidence",
+    "findWithWork",
+    "findByRequest",
+    "listRevisionInvocations",
+  ],
 } as const satisfies {
   [Name in keyof PlatformReadView]: readonly (keyof PlatformReadView[Name])[];
 });
