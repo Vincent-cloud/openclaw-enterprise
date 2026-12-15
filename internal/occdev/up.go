@@ -3,11 +3,14 @@ package occdev
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +25,56 @@ import (
 	"github.com/openclaw/openclaw-enterprise/internal/occclient"
 	"go.yaml.in/yaml/v3"
 )
+
+const developmentK3sAirgapArchiveName = "k3s-airgap-images-amd64.tar"
+
+func (r *runner) developmentK3sAirgapArchive() (string, error) {
+	path := r.env["OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE"]
+	expected := r.env["OCC_DEVELOPMENT_K3S_AIRGAP_SHA256"]
+	if path == "" && expected == "" {
+		return "", nil
+	}
+	if path == "" || expected == "" {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE and OCC_DEVELOPMENT_K3S_AIRGAP_SHA256 must be selected together")
+	}
+	if r.env["OCC_DEVELOPMENT_K3S_IMAGE"] == "" {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE requires an explicit OCC_DEVELOPMENT_K3S_IMAGE")
+	}
+	if len(expected) != 64 {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_SHA256 must be a lowercase SHA-256 digest")
+	}
+	if _, err := hex.DecodeString(expected); err != nil || expected != strings.ToLower(expected) {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_SHA256 must be a lowercase SHA-256 digest")
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE must be an absolute canonical path")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE must exist without symlinks")
+	}
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() || privateOwned(path, false) != nil {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE must be a private regular file owned by the current user")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open K3s air-gap archive: %w", err)
+	}
+	defer file.Close()
+	after, err := file.Stat()
+	if err != nil || !os.SameFile(before, after) {
+		return "", fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE changed while opening")
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", fmt.Errorf("hash K3s air-gap archive: %w", err)
+	}
+	if actual := hex.EncodeToString(hash.Sum(nil)); actual != expected {
+		return "", fmt.Errorf("K3s air-gap archive checksum does not match OCC_DEVELOPMENT_K3S_AIRGAP_SHA256")
+	}
+	return path, nil
+}
 
 // Up provisions the disposable Kubernetes development stack.
 func Up(ctx context.Context, opts Options) (result error) {
@@ -69,7 +122,14 @@ func Up(ctx context.Context, opts Options) (result error) {
 		return err
 	}
 	if controlPlane == "kubernetes" {
+		if r.env["OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE"] != "" || r.env["OCC_DEVELOPMENT_K3S_AIRGAP_SHA256"] != "" {
+			return fmt.Errorf("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE is supported only with the Compose development control plane")
+		}
 		return upK3d(ctx, opts, sandboxDriver, networkPolicies, ceiling)
+	}
+	airgapArchive, err := r.developmentK3sAirgapArchive()
+	if err != nil {
+		return err
 	}
 	openShellImages, err := r.selectOpenShellImages(sandboxDriver)
 	if err != nil {
@@ -376,6 +436,9 @@ func Up(ctx context.Context, opts Options) (result error) {
 			return err
 		}
 		clusterArgs = append(clusterArgs, resolverArgs...)
+		if airgapArchive != "" {
+			clusterArgs = append(clusterArgs, "--volume", airgapArchive+":/var/lib/rancher/k3s/agent/images/"+developmentK3sAirgapArchiveName+":ro@server:0")
+		}
 		if sandboxDriver == "openshell" {
 			clusterImage = openShellK3sImage
 		}

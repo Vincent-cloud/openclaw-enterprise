@@ -4,6 +4,8 @@ package occdev
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +168,131 @@ func TestComposeKubernetesClusterCreateDisablesImageGCAndRollbackVerifiesImageVo
 				}
 			}
 		})
+	}
+}
+
+func TestKubernetesControlPlaneRefusesK3sAirgapArchiveSelection(t *testing.T) {
+	for _, key := range []string{"OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE", "OCC_DEVELOPMENT_K3S_AIRGAP_SHA256"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv("OCC_DEVELOPMENT_COMPUTE_DRIVER", "kubernetes")
+			t.Setenv("OCC_DEVELOPMENT_CONTROL_PLANE", "kubernetes")
+			t.Setenv("OCC_DEVELOPMENT_SANDBOX_DRIVER", "none")
+			t.Setenv(key, "selected")
+			err := Up(context.Background(), Options{})
+			const want = "OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE is supported only with the Compose development control plane"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v, want error containing %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDevelopmentK3sAirgapArchiveValidation(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, developmentK3sAirgapArchiveName)
+	data := []byte("reviewed-k3s-airgap-validation")
+	if err := os.WriteFile(archive, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	validDigest := hex.EncodeToString(digest[:])
+
+	for _, tc := range []struct {
+		name     string
+		archive  string
+		digest   string
+		image    string
+		want     string
+		wantPath string
+	}{
+		{name: "unselected"},
+		{name: "archive without digest", archive: archive, image: "example.invalid/k3s:fixture", want: "must be selected together"},
+		{name: "digest without archive", digest: validDigest, image: "example.invalid/k3s:fixture", want: "must be selected together"},
+		{name: "missing explicit image", archive: archive, digest: validDigest, want: "requires an explicit OCC_DEVELOPMENT_K3S_IMAGE"},
+		{name: "malformed digest", archive: archive, digest: "not-a-sha256", image: "example.invalid/k3s:fixture", want: "must be a lowercase SHA-256 digest"},
+		{name: "relative archive", archive: developmentK3sAirgapArchiveName, digest: validDigest, image: "example.invalid/k3s:fixture", want: "must be an absolute canonical path"},
+		{name: "verified archive", archive: archive, digest: validDigest, image: "example.invalid/k3s:fixture", wantPath: archive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &runner{env: map[string]string{
+				"OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE": tc.archive,
+				"OCC_DEVELOPMENT_K3S_AIRGAP_SHA256":  tc.digest,
+				"OCC_DEVELOPMENT_K3S_IMAGE":          tc.image,
+			}}
+			got, err := r.developmentK3sAirgapArchive()
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got path %q, err %v; want error containing %q", got, err, tc.want)
+				}
+				return
+			}
+			if err != nil || got != tc.wantPath {
+				t.Fatalf("got path %q, err %v; want path %q", got, err, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestComposeKubernetesMountsVerifiedK3sAirgapArchive(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), developmentK3sAirgapArchiveName)
+	data := []byte("reviewed-k3s-airgap-fixture")
+	if err := os.WriteFile(archive, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+
+	commands := composeAPIPortCollisionFixture(t, "", "4000", "3000", map[string]string{
+		"docker": `
+"compose "*" config --quiet") ;;
+"compose "*" build bootstrap"|"compose "*" up --no-start --no-build --no-deps bootstrap") ;;
+"ps --all --quiet --filter "*" --filter label=com.docker.compose.service=migrate --filter label=com.docker.compose.oneoff=False") echo migrate-id ;;
+"ps --all --quiet --filter "*" --filter label=com.docker.compose.service=bootstrap --filter label=com.docker.compose.oneoff=False") echo bootstrap-id ;;
+        "inspect --format "*" bootstrap-id")
+        case "$*" in
+        *State.Status*) echo exited ;;
+        *State.ExitCode*) echo 0 ;;
+        *) echo '{"image":"controller","user":"1000:1000"}' ;;
+        esac ;;
+        "inspect --format "*" migrate-id")
+        case "$*" in
+        *State.Status*) echo exited ;;
+        *State.ExitCode*) echo 0 ;;
+        esac ;;
+"run "*" -p "*) echo '[1000,1000]' ;;
+"run "*" CHOWN "*) ;;
+"compose "*" build postgres migrate bootstrap"|"compose "*" up --no-build -d postgres migrate bootstrap") ;;
+"exec k3d-occ-dev-airgap-server-0 nslookup registry-1.docker.io") ;;
+"compose "*" stop controller worker-kubernetes"|"compose "*" down --volumes") ;;
+`,
+		"k3d": `
+"cluster create "*) ;;
+"kubeconfig get occ-dev-airgap") exit 41 ;;
+"cluster delete occ-dev-airgap") ;;
+`,
+	})
+	t.Setenv("OCC_DEVELOPMENT_KUBERNETES_CLUSTER", "occ-dev-airgap")
+	t.Setenv("OCC_DEVELOPMENT_K3D_DNS_RESOLVER", "k3d")
+	t.Setenv("OCC_DEVELOPMENT_K3S_IMAGE", "example.invalid/k3s:fixture")
+	t.Setenv("OCC_DEVELOPMENT_K3S_AIRGAP_ARCHIVE", archive)
+	t.Setenv("OCC_DEVELOPMENT_K3S_AIRGAP_SHA256", hex.EncodeToString(digest[:]))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := Up(ctx, Options{Repository: os.Getenv("OCC_TEST_REPOSITORY")})
+	if err == nil || !strings.Contains(err.Error(), "k3d kubeconfig get occ-dev-airgap failed: exit status 41") {
+		t.Fatalf("expected kubeconfig export failure after cluster creation, got %v; commands: %v", err, commands())
+	}
+
+	var createCmd string
+	for _, cmd := range commands() {
+		if strings.HasPrefix(cmd, "k3d cluster create ") {
+			createCmd = cmd
+			break
+		}
+	}
+	want := archive + ":/var/lib/rancher/k3s/agent/images/" + developmentK3sAirgapArchiveName + ":ro@server:0"
+	if !strings.Contains(createCmd, "--volume "+want) {
+		t.Fatalf("k3d cluster create command %q missing air-gap mount %q", createCmd, want)
 	}
 }
 

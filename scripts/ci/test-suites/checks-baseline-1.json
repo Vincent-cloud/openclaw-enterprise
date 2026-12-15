@@ -1051,6 +1051,10 @@
     },
     {
       "path": "tests/integration/channel-egress-upgrade.test.ts"
+    },
+    {
+      "path": "tests/integration/runtime-dockerfile-network-settings.test.mjs",
+      "expectedTests": ["runtime dependency stages configure resilient pnpm networking"]
     }
   ]
 }

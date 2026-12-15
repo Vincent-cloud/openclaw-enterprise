@@ -1498,14 +1498,14 @@ async function seedCanonicalData(
   );
   await db.app.query(
     `INSERT INTO occ.account(id,account_id,provider_id,user_id,password,created_at,updated_at)
-    VALUES($1,$2,'credential',$2,'fixture-password-hash',now(),now())`,
+    VALUES($1,$2,'credential',$2,'fixture-password-hash',now()-interval '1 minute',now()-interval '1 minute')`,
     [`acc_${randomUUID()}`, user],
   );
   await db.app.query(
     `INSERT INTO occ.account(id,account_id,provider_id,user_id,access_token,refresh_token,id_token,
       access_token_expires_at,refresh_token_expires_at,scope,created_at,updated_at)
     VALUES($1,$2,'oidc',$3,'fixture-access','fixture-refresh','fixture-id',
-      now()+interval '1 hour',now()+interval '1 day','openid email',now(),now())`,
+      now()+interval '1 hour',now()+interval '1 day','openid email',now()-interval '1 minute',now()-interval '1 minute')`,
     [`acc_${randomUUID()}`, `subject-${randomUUID()}`, user],
   );
   await db.app.query(
@@ -1951,6 +1951,11 @@ test(
       [141, "preAuditMetadataRetention"],
       [142, "preAuditOtlpOutbox"],
       [143, "preObserverInvocationWork"],
+      [144, "preObserverInvocationRetryResume"],
+      [145, "preObserverNetRawSecurityProfile"],
+      [146, "preObserverCaptureEvidence"],
+      [147, "preObserverPreEffectFailure"],
+      [148, "preObserverObservationExhaustion"],
     ])) {
       const subtest = context.test(`populated canonical ${prefix}`, async (child) => {
         const db = await historyDatabase(child, fixture, "pending_policy", {
@@ -3926,6 +3931,11 @@ test(
       [141, "preAuditMetadataRetention"],
       [142, "preAuditOtlpOutbox"],
       [143, "preObserverInvocationWork"],
+      [144, "preObserverInvocationRetryResume"],
+      [145, "preObserverNetRawSecurityProfile"],
+      [146, "preObserverCaptureEvidence"],
+      [147, "preObserverPreEffectFailure"],
+      [148, "preObserverObservationExhaustion"],
     ]);
     const subtests = [];
     for (const schemas of [false, true]) {
@@ -6849,6 +6859,11 @@ test(
       [141, "preAuditMetadataRetention"],
       [142, "preAuditOtlpOutbox"],
       [143, "preObserverInvocationWork"],
+      [144, "preObserverInvocationRetryResume"],
+      [145, "preObserverNetRawSecurityProfile"],
+      [146, "preObserverCaptureEvidence"],
+      [147, "preObserverPreEffectFailure"],
+      [148, "preObserverObservationExhaustion"],
     ])) {
       const subtest = context.test(history, async (child) => {
         // Clone the cached incremental Provider lineage template at `prefix`, which
@@ -7038,6 +7053,11 @@ test(
       [141, "preAuditMetadataRetention"],
       [142, "preAuditOtlpOutbox"],
       [143, "preObserverInvocationWork"],
+      [144, "preObserverInvocationRetryResume"],
+      [145, "preObserverNetRawSecurityProfile"],
+      [146, "preObserverCaptureEvidence"],
+      [147, "preObserverPreEffectFailure"],
+      [148, "preObserverObservationExhaustion"],
     ]) {
       const subtest = context.test(history, async (child) => {
         const predecessor = await historyDatabase(child, fixture, "restored_predecessor", {
@@ -7786,6 +7806,11 @@ test(
       [141, "preAuditMetadataRetention"],
       [142, "preAuditOtlpOutbox"],
       [143, "preObserverInvocationWork"],
+      [144, "preObserverInvocationRetryResume"],
+      [145, "preObserverNetRawSecurityProfile"],
+      [146, "preObserverCaptureEvidence"],
+      [147, "preObserverPreEffectFailure"],
+      [148, "preObserverObservationExhaustion"],
     ])) {
       const subtest = context.test(`prefix ${prefix} transaction`, async (child) => {
         const db = await historyDatabase(child, fixture, "rollback", { prefix });
@@ -7856,6 +7881,8 @@ test(
           prefix === 0
             ? "CREATE TRIGGER"
             : [
+                [148, "GRANT"],
+                [147, "ALTER TABLE"],
                 [142, "CREATE TRIGGER"],
                 [141, "CREATE FUNCTION"],
                 [140, "CREATE TABLE"],

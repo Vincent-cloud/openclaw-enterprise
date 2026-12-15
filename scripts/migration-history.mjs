@@ -310,8 +310,20 @@ function catalogAtMigrationCount(count, completedCount) {
   if (count === 143 && completedCount > 143) {
     return "preObserverInvocationWork";
   }
-  if (count === 89 && completedCount > 89) {
+  if (count === 144 && completedCount > 144) {
+    return "preObserverInvocationRetryResume";
+  }
+  if (count === 145 && completedCount > 145) {
+    return "preObserverNetRawSecurityProfile";
+  }
+  if (count === 146 && completedCount > 146) {
+    return "preObserverCaptureEvidence";
+  }
+  if (count === 147 && completedCount > 147) {
     return "preObserverPreEffectFailure";
+  }
+  if (count === 148 && completedCount > 148) {
+    return "preObserverObservationExhaustion";
   }
   if (count === completedCount) {
     return "completed";

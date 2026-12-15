@@ -415,7 +415,7 @@ kind: Config
 clusters:
 - name: k3d-occ-dev-owned
   cluster:
-    server: https://127.0.0.1:6443
+    server: https://host.docker.internal:6443
     certificate-authority-data: Y2E=
 contexts:
 - name: k3d-occ-dev-owned
@@ -451,8 +451,9 @@ contexts:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(original)) != strings.TrimSpace(kubeconfig) {
-		t.Fatalf("host kubeconfig changed:\n%s", original)
+	hostText := string(original)
+	if !strings.Contains(hostText, "server: https://127.0.0.1:6443") || strings.Contains(hostText, "host.docker.internal") {
+		t.Fatalf("unexpected host kubeconfig:\n%s", original)
 	}
 }
 
